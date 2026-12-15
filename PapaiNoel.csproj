@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>PapaiNoel</AssemblyName>
+    <RootNamespace>PapaiNoel</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- IMPORTANTE: use as MESMAS versões do csproj do seu mod que já compila no GitHub
+         (Role-reveal / Goku). A versão do GameLibs tem que bater com a versão do seu Among Us. -->
+    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.738" PrivateAssets="all" />
+    <PackageReference Include="AmongUs.GameLibs.Steam" Version="2025.9.9" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

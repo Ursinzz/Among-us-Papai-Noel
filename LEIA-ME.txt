@@ -1,0 +1,16 @@
+MOD PAPAI NOEL (Among Us, BepInEx IL2CPP)
+
+Como gerar o DLL (mesmo método dos outros mods):
+1. Suba esta pasta inteira pra um repositório novo no GitHub.
+2. Aba Actions -> o build roda sozinho -> baixe o artefato "PapaiNoel-dll".
+3. Copie PapaiNoel.dll pra pasta BepInEx/plugins do Among Us.
+
+ATENÇÃO: se o build der erro de versão, copie o PapaiNoel.csproj e o NuGet.config
+do seu repositório que já compila (Role-reveal), mantendo só o nome do projeto.
+
+Como funciona:
+- Só ativa quando VOCÊ é o dono da sala (vale pra impostor ou inocente).
+- Botão "Presente" (embaixo à direita): coloca um presente no chão. Cooldown 15s, máx. 5.
+- Inocente que pisar: o presente explode pra você, o nome da vítima vira
+  "Ataque cardiaco!" pra todos, ~1,5s depois ela cai morta e o corpo aparece pra todos.
+- Os ajustes (cooldown, raio, texto, posição do botão) estão no topo do Plugin.cs, em "Cfg".
