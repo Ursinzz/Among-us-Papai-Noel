@@ -12,10 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- IMPORTANTE: use as MESMAS versões do csproj do seu mod que já compila no GitHub
-         (Role-reveal / Goku). A versão do GameLibs tem que bater com a versão do seu Among Us. -->
-    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.738" PrivateAssets="all" />
-    <PackageReference Include="AmongUs.GameLibs.Steam" Version="2025.9.9" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.735" PrivateAssets="all" />
+    <PackageReference Include="AmongUs.GameLibs.Steam" Version="2026.9.29" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
