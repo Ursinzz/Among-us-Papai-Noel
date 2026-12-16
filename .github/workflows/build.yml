@@ -10,7 +10,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 6.0.x
+
+      - name: Diagnostico
+        shell: bash
+        continue-on-error: true
+        run: |
+          echo "=== ARQUIVOS NA RAIZ ==="
+          ls -la
+          echo "=== CSPROJ ==="
+          cat PapaiNoel.csproj
+          echo "=== NUGET.CONFIG ==="
+          cat NuGet.config || cat nuget.config || echo "SEM NuGet.config"
+          echo "=== RESTORE ==="
+          dotnet restore PapaiNoel.csproj
+          echo "=== PACOTE BAIXADO ==="
+          find ~/.nuget/packages/amongus.gamelibs.steam -maxdepth 3 | head -50
+
       - run: dotnet build PapaiNoel.csproj -c Release
+
       - uses: actions/upload-artifact@v4
         with:
           name: PapaiNoel-dll
