@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BepInEx;
+using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using UnityEngine;
@@ -9,26 +10,32 @@ using UnityEngine.UI;
 
 namespace PapaiNoel
 {
-    [BepInPlugin("com.usuario.papainoel", "Papai Noel", "1.0.0")]
+    [BepInPlugin("com.usuario.papainoel", "Papai Noel", "1.2.0")]
     [BepInProcess("Among Us.exe")]
     public class Plugin : BasePlugin
     {
+        public static ManualLogSource Logger;
+
         public override void Load()
         {
+            Logger = Log;
             Harmony.CreateAndPatchAll(typeof(Plugin).Assembly);
+            Logger.LogInfo("[PapaiNoel] v1.2 carregado. Botao Presente ou tecla G.");
         }
     }
 
     // ============ AJUSTES (mexa aqui se quiser) ============
     internal static class Cfg
     {
-        public const float Cooldown = 15f;      // segundos entre um presente e outro
-        public const int MaxGifts = 5;          // máximo de presentes no chão ao mesmo tempo
-        public const float TriggerRadius = 0.6f; // distância pra "pisar" no presente
+        public const float Cooldown = 15f;        // segundos entre um presente e outro
+        public const int MaxGifts = 5;            // máximo de presentes no chão ao mesmo tempo
+        public const float TriggerRadius = 0.6f;  // distância pra "pisar" no presente
         public const float HeartAttackDelay = 1.5f; // tempo entre o "ataque cardíaco" aparecer e a morte
         public const string HeartAttackText = "Ataque cardiaco!";
-        // Posição do botão na tela (distância da borda direita/inferior)
-        public static readonly Vector3 ButtonPos = new Vector3(2.9f, 0.7f, -9f);
+        public const float Volume = 1f;           // volume dos sons (0 a 1)
+        // O botão fica na MESMA posição do botão de kill, deslocado por este valor
+        // (x positivo = mais pra esquerda, y positivo = mais pra cima)
+        public static readonly Vector3 ButtonOffset = new Vector3(0f, 1.5f, 0f);
     }
 
     internal class Gift
@@ -55,20 +62,23 @@ namespace PapaiNoel
         public static KillButton Button;
         public static float Timer = 10f;
         public static Sprite GiftSprite, CircleSprite, SquareSprite;
+        public static AudioClip PopClip, BoomClip, HeartClip;
 
         // Só funciona se EU sou o dono da sala (inclui Modo Prática) e a partida está rolando
-        public static bool Active
+        public static string Why()
         {
-            get
-            {
-                var c = AmongUsClient.Instance;
-                return c != null && c.AmHost
-                    && c.GameState == InnerNet.InnerNetClient.GameStates.Started
-                    && PlayerControl.LocalPlayer != null
-                    && PlayerControl.LocalPlayer.Data != null;
-            }
+            var c = AmongUsClient.Instance;
+            if (c == null) return "AmongUsClient nulo";
+            if (!c.AmHost) return "voce NAO e o dono da sala (AmHost=false)";
+            if (c.GameState != InnerNet.InnerNetClient.GameStates.Started) return "partida nao iniciada (GameState=" + c.GameState + ")";
+            if (PlayerControl.LocalPlayer == null) return "LocalPlayer nulo";
+            if (PlayerControl.LocalPlayer.Data == null) return "LocalPlayer.Data nulo";
+            return "ATIVO";
         }
 
+        public static bool Active { get { return Why() == "ATIVO"; } }
+
+        // ---------- sprites ----------
         public static Sprite Make(int w, int h, Func<int, int, Color> px)
         {
             var tex = new Texture2D(w, h);
@@ -105,6 +115,73 @@ namespace PapaiNoel
             SquareSprite = Make(4, 4, (x, y) => Color.white);
         }
 
+        // ---------- sons (gerados por código, sem arquivos) ----------
+        static AudioClip MakeClip(string name, float seconds, Func<float, float> f)
+        {
+            int sr = 44100;
+            int n = (int)(seconds * sr);
+            var data = new float[n];
+            for (int i = 0; i < n; i++)
+                data[i] = Mathf.Clamp(f(i / (float)sr), -1f, 1f);
+            var clip = AudioClip.Create(name, n, 1, sr, false);
+            clip.SetData(data, 0);
+            clip.hideFlags = HideFlags.HideAndDontSave | HideFlags.DontUnloadUnusedAsset;
+            return clip;
+        }
+
+        public static void EnsureSounds()
+        {
+            if (PopClip != null) return;
+            var rnd = new System.Random(7);
+
+            // "ding" curtinho ao colocar o presente
+            PopClip = MakeClip("noel_pop", 0.3f, t =>
+            {
+                float env = Mathf.Exp(-t * 14f);
+                return 0.5f * env * (Mathf.Sin(2f * Mathf.PI * 880f * t) + 0.5f * Mathf.Sin(2f * Mathf.PI * 1320f * t));
+            });
+
+            // explosão: ruído + grave que cai
+            BoomClip = MakeClip("noel_boom", 1.0f, t =>
+            {
+                float noise = (float)(rnd.NextDouble() * 2.0 - 1.0);
+                float low = Mathf.Sin(2f * Mathf.PI * (70f - 40f * t) * t);
+                return 0.9f * (noise * Mathf.Exp(-t * 6f) * 0.7f + low * Mathf.Exp(-t * 3.5f));
+            });
+
+            // coração batendo: tum-tum, tum-tum
+            HeartClip = MakeClip("noel_heart", 1.4f, t =>
+            {
+                float[] beats = { 0f, 0.22f, 0.8f, 1.02f };
+                float v = 0f;
+                foreach (var b in beats)
+                {
+                    float dt = t - b;
+                    if (dt >= 0f) v += Mathf.Sin(2f * Mathf.PI * 55f * dt) * Mathf.Exp(-dt * 22f);
+                }
+                return 0.9f * v;
+            });
+        }
+
+        public static void PlaySfx(AudioClip clip)
+        {
+            try
+            {
+                if (clip == null) return;
+                var go = new GameObject("SfxNoel");
+                var src = go.AddComponent<AudioSource>();
+                src.clip = clip;
+                src.volume = Cfg.Volume;
+                src.spatialBlend = 0f;
+                src.Play();
+                UnityEngine.Object.Destroy(go, clip.length + 0.3f);
+            }
+            catch (Exception e)
+            {
+                Plugin.Logger.LogError("[PapaiNoel] erro no som: " + e.Message);
+            }
+        }
+
         public static void Schedule(float delay, Action a)
         {
             Scheduled.Add(new KeyValuePair<float, Action>(Time.time + delay, a));
@@ -135,6 +212,7 @@ namespace PapaiNoel
             if (Timer > 0f || Gifts.Count >= Cfg.MaxGifts) return;
 
             EnsureSprites();
+            EnsureSounds();
             Vector2 pos = me.GetTruePosition();
 
             var go = new GameObject("PresenteNoel");
@@ -145,11 +223,15 @@ namespace PapaiNoel
 
             Gifts.Add(new Gift { Obj = go, Pos = pos });
             Timer = Cfg.Cooldown;
+            PlaySfx(PopClip);
+            Plugin.Logger.LogInfo("[PapaiNoel] presente colocado");
         }
 
         public static void Explode(Vector2 pos)
         {
             EnsureSprites();
+            EnsureSounds();
+            PlaySfx(BoomClip);
             // anel de explosão
             SpawnFx(CircleSprite, pos, Vector2.zero, new Color(1f, 0.55f, 0.1f, 1f), true);
             // pedacinhos de presente voando
@@ -179,18 +261,22 @@ namespace PapaiNoel
         }
 
         // Ataque cardíaco: o nome da vítima muda pra TODOS verem, depois ela morre
-        // de verdade (RpcMurderPlayer, feito pelo host) => o corpo aparece pra todo mundo.
+        // de verdade (RpcMurderPlayer, feito pelo host) => a morte e o corpo aparecem pra todos.
         public static void HeartAttack(PlayerControl victim)
         {
             string original = victim.Data.PlayerName;
+            PlaySfx(HeartClip);
             victim.RpcSetName(Cfg.HeartAttackText);
+            Plugin.Logger.LogInfo("[PapaiNoel] ataque cardiaco em " + original);
 
             Schedule(Cfg.HeartAttackDelay, () =>
             {
                 if (victim != null && victim.Data != null && !victim.Data.IsDead && MeetingHud.Instance == null)
                 {
-                    // a própria vítima como "assassina" => só cai morta, sem ataque de impostor
+                    // a própria vítima como "assassina" => só cai morta, sem ataque de impostor.
+                    // RpcMurderPlayer manda a morte pra TODOS os jogadores (não só pro host).
                     victim.RpcMurderPlayer(victim, true);
+                    Plugin.Logger.LogInfo("[PapaiNoel] morte enviada pra todos: " + original);
                 }
                 Schedule(0.6f, () =>
                 {
@@ -208,7 +294,8 @@ namespace PapaiNoel
                 {
                     var act = Scheduled[i].Value;
                     Scheduled.RemoveAt(i);
-                    try { act(); } catch { }
+                    try { act(); }
+                    catch (Exception e) { Plugin.Logger.LogError("[PapaiNoel] erro em acao agendada: " + e); }
                 }
             }
 
@@ -259,49 +346,81 @@ namespace PapaiNoel
     [HarmonyPatch(typeof(HudManager), nameof(HudManager.Update))]
     internal static class HudUpdatePatch
     {
+        static string lastWhy = "";
+        static string lastErr = "";
+
         public static void Postfix(HudManager __instance)
         {
-            if (!Noel.Active)
+            try
             {
-                if (Noel.Button != null) Noel.Button.gameObject.SetActive(false);
-                return;
-            }
-
-            Noel.EnsureSprites();
-            var me = PlayerControl.LocalPlayer;
-
-            // cria o botão (clone do botão de kill) uma vez
-            if (Noel.Button == null)
-            {
-                var b = UnityEngine.Object.Instantiate(__instance.KillButton, __instance.KillButton.transform.parent);
-                b.name = "PresenteButton";
-                b.graphic.sprite = Noel.GiftSprite;
-                b.OverrideText("Presente");
-                var pb = b.GetComponent<PassiveButton>();
-                pb.OnClick = new Button.ButtonClickedEvent();
-                pb.OnClick.AddListener((UnityAction)(() => Noel.PlaceGift()));
-                var ap = b.GetComponent<AspectPosition>();
-                if (ap != null)
+                string why = Noel.Why();
+                if (why != lastWhy)
                 {
-                    ap.Alignment = AspectPosition.EdgeAlignments.RightBottom;
-                    ap.DistanceFromEdge = Cfg.ButtonPos;
-                    ap.AdjustPosition();
+                    lastWhy = why;
+                    Plugin.Logger.LogInfo("[PapaiNoel] estado: " + why);
                 }
-                Noel.Button = b;
+
+                if (why != "ATIVO")
+                {
+                    if (Noel.Button != null) Noel.Button.gameObject.SetActive(false);
+                    return;
+                }
+
+                Noel.EnsureSprites();
+                Noel.EnsureSounds();
+                var me = PlayerControl.LocalPlayer;
+
+                // tecla de reserva: G coloca o presente
+                if (Input.GetKeyDown(KeyCode.G)) Noel.PlaceGift();
+
+                // cria o botão (clone do botão de kill) uma vez
+                if (Noel.Button == null)
+                {
+                    var b = UnityEngine.Object.Instantiate(__instance.KillButton, __instance.KillButton.transform.parent);
+                    b.name = "PresenteButton";
+                    b.gameObject.SetActive(true);
+                    b.graphic.sprite = Noel.GiftSprite;
+                    b.OverrideText("Presente");
+
+                    var pb = b.GetComponent<PassiveButton>();
+                    pb.OnClick = new Button.ButtonClickedEvent();
+                    pb.OnClick.AddListener((UnityAction)(() => Noel.PlaceGift()));
+
+                    // mesma posição do botão de kill, só que mais acima
+                    var ap = b.GetComponent<AspectPosition>();
+                    var apKill = __instance.KillButton.GetComponent<AspectPosition>();
+                    if (ap != null && apKill != null)
+                    {
+                        ap.Alignment = apKill.Alignment;
+                        ap.DistanceFromEdge = apKill.DistanceFromEdge + Cfg.ButtonOffset;
+                        ap.AdjustPosition();
+                    }
+                    Noel.Button = b;
+                    Plugin.Logger.LogInfo("[PapaiNoel] botao criado");
+                }
+
+                bool show = !me.Data.IsDead && MeetingHud.Instance == null && !Minigame.Instance
+                            && ShipStatus.Instance != null;
+                Noel.Button.gameObject.SetActive(show);
+
+                if (me.CanMove && Noel.Timer > 0f) Noel.Timer -= Time.deltaTime;
+                if (Noel.Timer < 0f) Noel.Timer = 0f;
+
+                bool ready = Noel.Timer <= 0f && Noel.Gifts.Count < Cfg.MaxGifts;
+                Noel.Button.SetCoolDown(Noel.Timer, Cfg.Cooldown);
+                Noel.Button.graphic.color = ready ? Color.white : new Color(1f, 1f, 1f, 0.45f);
+
+                Noel.Tick();
             }
-
-            bool show = !me.Data.IsDead && MeetingHud.Instance == null && !Minigame.Instance
-                        && ShipStatus.Instance != null;
-            Noel.Button.gameObject.SetActive(show);
-
-            if (me.CanMove && Noel.Timer > 0f) Noel.Timer -= Time.deltaTime;
-            if (Noel.Timer < 0f) Noel.Timer = 0f;
-
-            bool ready = Noel.Timer <= 0f && Noel.Gifts.Count < Cfg.MaxGifts;
-            Noel.Button.SetCoolDown(Noel.Timer, Cfg.Cooldown);
-            Noel.Button.graphic.color = ready ? Color.white : new Color(1f, 1f, 1f, 0.45f);
-
-            Noel.Tick();
+            catch (Exception e)
+            {
+                string msg = e.GetType().Name + ": " + e.Message;
+                if (msg != lastErr)
+                {
+                    lastErr = msg;
+                    Plugin.Logger.LogError("[PapaiNoel] ERRO: " + e);
+                }
+            }
         }
     }
 
